@@ -1,12 +1,12 @@
 // 画面全体の制御：認証ゲート → フィルタ → 各ビューの描画
 
-import { $, $$, el, num, yen, pct, compact, ymd, addDays, fmtDateTime, daysBetween, downloadCsv, debounce, statusBadge, nameNode, ENT_LABEL, hostLink } from './util.js?v=202611261716';
-import { hasConn, saveConn, clearConn, getConn, sb, signIn, signOut, currentUser, onAuthChange, api, updatePassword, sendPasswordReset } from './db.js?v=202611261716';
-import * as ch from './charts.js?v=202611261716';
-import { renderTable, resetSort } from './table.js?v=202611261716';
-import { initImporter, loadImportHistory } from './importer.js?v=202611261716';
-import { dayKind, holidayName } from './holiday.js?v=202611261716';
-import * as cfg from './settings.js?v=202611261716';
+import { $, $$, el, num, yen, pct, compact, ymd, addDays, fmtDateTime, daysBetween, downloadCsv, debounce, statusBadge, nameNode, ENT_LABEL, hostLink } from './util.js?v=202612011040';
+import { hasConn, saveConn, clearConn, getConn, sb, signIn, signOut, currentUser, onAuthChange, api, updatePassword, sendPasswordReset } from './db.js?v=202612011040';
+import * as ch from './charts.js?v=202612011040';
+import { renderTable, resetSort } from './table.js?v=202612011040';
+import { initImporter, loadImportHistory } from './importer.js?v=202612011040';
+import { dayKind, holidayName } from './holiday.js?v=202612011040';
+import * as cfg from './settings.js?v=202612011040';
 
 // 保存されている見た目の設定を、何より先に <html> へ当てる
 // （あとから当てると一瞬だけ既定の配色が見えてしまう）
@@ -1081,6 +1081,46 @@ const RANK_TOP = 10;
 const OTHER_DIM = { affiliate: 'advertiser', advertiser: 'affiliate' };
 const RANK_SUB = 5;
 
+// 日別ランキングを何で並べるか。
+//
+// 既定は報酬額。売上（販売価格）は「商品のある案件」にしか入らないので、
+// 固定報酬や申込系の広告主は売上0になり、売上順だと何件発生しても
+// 永遠に順位に出てこない。
+// 2026-12-01 の実測では、報酬額の上位10社のうち6社が売上0だった
+// （tamane001 は47件・報酬47万で3位、売上では0のため不可視）。
+// 報酬額はどちらの案件にも必ず付くので、全部を同じ土俵に乗せられる。
+// こちらの取り分（想定マネートラック報酬＝報酬額×料率）にも直結している。
+const DAYRANK_METRICS = [
+  { key: 'reward', label: '報酬額', money: true },
+  { key: 'sales', label: '売上', money: true },
+  { key: 'conversions', label: '成果件数', money: false },
+];
+const LS_DAYRANK = 'afd.summary.rankmetric';
+
+function dayRankMetric() {
+  const key = (() => {
+    try { return localStorage.getItem(LS_DAYRANK); } catch { return null; }
+  })();
+  return DAYRANK_METRICS.find((m) => m.key === key) || DAYRANK_METRICS[0];
+}
+
+function buildDayRankButtons() {
+  const cur = dayRankMetric();
+  for (const box of ['#rank-metric-aff', '#rank-metric-adv']) {
+    const el2 = $(box);
+    if (!el2) continue;
+    el2.replaceChildren(...DAYRANK_METRICS.map((m) => el('button', {
+      type: 'button',
+      class: `chip${m.key === cur.key ? ' is-active' : ''}`,
+      text: m.label,
+      onclick: () => {
+        try { localStorage.setItem(LS_DAYRANK, m.key); } catch { /* 保存できなくても動く */ }
+        render();
+      },
+    })));
+  }
+}
+
 // マスの矢印。開いたときに、その日・その相手だけを取りにいく。
 async function toggleRankSub(btn, body, dim, day, name) {
   const opening = body.hidden;
@@ -1093,18 +1133,24 @@ async function toggleRankSub(btn, body, dim, day, name) {
   body.replaceChildren(el('div', { class: 'rank-sub-note', text: '…' }));
   try {
     const other = OTHER_DIM[dim];
-    const f = { ...state.filter, from: day, to: day };
-    const scope = dim === 'affiliate' ? { affiliates: [name] } : { advertisers: [name] };
-    const rows = await api.compare(f, other, null, 'day', RANK_SUB, scope);
+    const metric = dayRankMetric();
+    // 上の表と同じ指標で切り出す。絞り込みはフィルタに混ぜて渡す。
+    const f = {
+      ...state.filter,
+      from: day,
+      to: day,
+      ...(dim === 'affiliate' ? { affiliates: [name] } : { advertisers: [name] }),
+    };
+    const rows = await api.rankDaily(f, other, RANK_SUB, metric.key);
     const list = (rows || [])
-      .map((r) => ({ name: r.series, sales: Number(r.sales) || 0 }))
-      .filter((x) => x.sales > 0)
-      .sort((a, b) => b.sales - a.sales)
+      .map((r) => ({ name: r.series, value: Number(r[metric.key]) || 0 }))
+      .filter((x) => x.value > 0)
+      .sort((a, b) => b.value - a.value)
       .slice(0, RANK_SUB);
     body.replaceChildren(...(list.length
       ? list.map((x) => el('div', { class: 'rank-sub-row' },
         el('span', { class: 'rank-sub-name' }, nameNode(other, x.name)),
-        el('span', { class: 'rank-sub-val', text: yen(x.sales) })))
+        el('span', { class: 'rank-sub-val', text: metric.money ? yen(x.value) : num(x.value) })))
       : [el('div', { class: 'rank-sub-note', text: '内訳なし' })]));
   } catch (err) {
     body.dataset.loaded = '';   // next time try again
@@ -1118,18 +1164,21 @@ const RANK_VIEWS = [
 ];
 
 async function renderDayRanks(f, days) {
+  buildDayRankButtons();
+  const metric = dayRankMetric();
   for (const v of RANK_VIEWS) {
     const table = $(`#${v.table}`);
     if (!table) continue;
     try {
-      const series = await api.rankDaily(f, v.dim, RANK_TOP);
-      const ranked = rankByDay(days, series);
-      state.dayRanks[v.dim] = { days, ranked };
-      renderRankMatrix(table, days, ranked, v.dim, $(`#${v.wrap}`));
+      const series = await api.rankDaily(f, v.dim, RANK_TOP, metric.key);
+      const ranked = rankByDay(days, series, metric.key);
+      state.dayRanks[v.dim] = { days, ranked, metric };
+      renderRankMatrix(table, days, ranked, v.dim, $(`#${v.wrap}`), metric);
       const covered = days.length
         ? days.reduce((a, d) => a + (ranked.get(d.bucket)?.covered || 0), 0)
-        / Math.max(1, days.reduce((a, d) => a + d.sales, 0)) : 0;
-      $(`#${v.note}`).textContent = `上位${RANK_TOP}件で期間全体の ${pct(covered * 100)}`;
+        / Math.max(1, days.reduce((a, d) => a + (d[metric.key] || 0), 0)) : 0;
+      $(`#${v.note}`).textContent =
+        `${metric.label}の上位${RANK_TOP}件で期間全体の ${pct(covered * 100)}`;
     } catch (err) {
       table.replaceChildren(el('tbody', {}, el('tr', {},
         el('td', { class: 'empty', text: `読み込めませんでした: ${err.message}` }))));
@@ -1143,26 +1192,26 @@ async function renderDayRanks(f, days) {
   }
 }
 
-// 日付 → その日の上位（売上の多い順）
-function rankByDay(days, series) {
+// 日付 → その日の上位（選んだ指標の多い順）
+function rankByDay(days, series, key) {
   const byDay = new Map(days.map((d) => [d.bucket, []]));
   for (const r of series) {
-    const key = String(r.bucket).slice(0, 10);
-    const list = byDay.get(key);
-    if (list) list.push({ name: r.series, sales: Number(r.sales) || 0 });
+    const b = String(r.bucket).slice(0, 10);
+    const list = byDay.get(b);
+    if (list) list.push({ name: r.series, value: Number(r[key]) || 0 });
   }
   const out = new Map();
   for (const d of days) {
     const list = (byDay.get(d.bucket) || [])
-      .filter((x) => x.sales > 0)
-      .sort((a, b) => b.sales - a.sales)
+      .filter((x) => x.value > 0)
+      .sort((a, b) => b.value - a.value)
       .slice(0, RANK_TOP);
-    out.set(d.bucket, { list, covered: list.reduce((a, x) => a + x.sales, 0) });
+    out.set(d.bucket, { list, covered: list.reduce((a, x) => a + x.value, 0) });
   }
   return out;
 }
 
-function renderRankMatrix(table, days, ranked, dim, wrap) {
+function renderRankMatrix(table, days, ranked, dim, wrap, metric) {
   if (!days.length) {
     table.replaceChildren(el('tbody', {}, el('tr', {},
       el('td', { class: 'empty', text: '期間を選んでください' }))));
@@ -1178,8 +1227,10 @@ function renderRankMatrix(table, days, ranked, dim, wrap) {
   const cell = (d, i, rank) => {
     const hit = ranked.get(d.bucket)?.list[rank];
     if (!hit) return el('td', { class: cls(d, i) }, el('span', { class: 'muted', text: '—' }));
-    // 割合の分母は、日別明細に出ているその日の売上そのもの
-    const share = d.sales > 0 ? (hit.sales / d.sales) * 100 : 0;
+    // 割合の分母は、日別明細に出ているその日の合計そのもの。
+    // 並べている指標と必ず揃える（報酬額で並べて分母が売上、だと意味を成さない）。
+    const total = d[metric.key] || 0;
+    const share = total > 0 ? (hit.value / total) * 100 : 0;
     // 内訳は押されたときに初めて取りにいく。全マスぶん先に取ると数百回になる。
     const sub = el('div', { class: 'rank-sub', hidden: true });
     const more = el('button', {
@@ -1192,7 +1243,7 @@ function renderRankMatrix(table, days, ranked, dim, wrap) {
     return el('td', { class: cls(d, i) },
       el('div', { class: 'rank-name' }, nameNode(dim, hit.name), more),
       el('div', { class: 'rank-val' },
-        yen(hit.sales),
+        metric.money ? yen(hit.value) : num(hit.value),
         el('span', { class: 'rank-share', text: pct(share) })),
       sub);
   };
@@ -1254,10 +1305,12 @@ function renderDailyMatrix(table, rows, wrap) {
     return;
   }
 
+  // 報酬額を先頭に置く。こちらの取り分に直結するのは報酬額のほうで、
+  // 売上は商品のある案件にしか入らない（固定報酬の広告主は0になる）。
   const metrics = [
-    { key: 'sales', label: '売上', fmt: yen },
     { key: 'reward', label: 'アフィリエイター報酬額', fmt: yen },
     { key: 'mt', label: `想定マネートラック報酬（${mtRate()}%）`, fmt: yen },
+    { key: 'sales', label: '売上', fmt: yen },
     { key: 'conversions', label: '成果件数', fmt: num },
   ];
 
@@ -2978,16 +3031,18 @@ async function exportCsv(kind) {
     const r = state.dayRanks?.[dim];
     if (!r) { toast('まだ読み込めていません'); return; }
     const label = ENT_LABEL[dim];
+    const metric = r.metric || DAYRANK_METRICS[0];
     const rows = [];
     for (const d of r.days) {
       const hit = r.ranked.get(d.bucket);
+      const total = d[metric.key] || 0;
       (hit?.list || []).forEach((x, i) => rows.push([
-        d.bucket, i + 1, x.name, x.sales,
-        d.sales > 0 ? ((x.sales / d.sales) * 100).toFixed(1) : '', d.sales,
+        d.bucket, i + 1, x.name, x.value,
+        total > 0 ? ((x.value / total) * 100).toFixed(1) : '', total,
       ]));
     }
-    downloadCsv(`日別${label}ランキング_${stamp}.csv`,
-      ['日付', '順位', label, '売上', '占有率(%)', 'その日の売上合計'], rows);
+    downloadCsv(`日別${label}ランキング_${metric.label}_${stamp}.csv`,
+      ['日付', '順位', label, metric.label, '占有率(%)', `その日の${metric.label}合計`], rows);
   } else if (kind === 'compare') {
     // グラフに出ている内訳をそのまま（系列 × 期間）出す
     downloadCsv(`内訳_${stamp}.csv`,

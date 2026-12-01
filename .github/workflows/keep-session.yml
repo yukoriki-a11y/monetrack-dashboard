@@ -1,0 +1,46 @@
+name: セッションを保つ
+
+# マネートラックのセッションが切れないように、数時間おきにページを1枚だけ読む。
+# 取り込みはしない。理由と仕組みは sync/keepalive.mjs の頭に書いてある。
+#
+# ざっくり言うと、このアカウントには remember_user_token が出ないので
+# セッションが切れたら人が貼り直すしかない。セッションは約1日で切れるが、
+# Devise の timeout は「最後に触ってから」で測るので、切れる前に触れば延びる。
+
+on:
+  schedule:
+    # 3時間おき。GitHub の定期実行は混み具合で数時間ずれるので、
+    # 1日1回だと間に合わない。3時間おきなら数時間ずれても1日以内に収まる。
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+# 取り込みと同じ鍵にする。両方が同時に MT_COOKIE を書き換えると、
+# 片方の書き込みが消えてセッションが切れる。
+concurrency:
+  group: daily-sync
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 依存を入れる
+        working-directory: sync
+        run: npm install --no-audit --no-fund
+
+      - name: セッションを温める
+        working-directory: sync
+        env:
+          MT_COOKIE: ${{ secrets.MT_COOKIE }}
+          # 新しくなった Cookie を MT_COOKIE へ書き戻すために使う。
+          # これが無いと温めても次に引き継げないので、ここでは必須。
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: node keepalive.mjs

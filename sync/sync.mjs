@@ -15,7 +15,7 @@ import { Session, readAdminContext, fetchTransactions, fetchAffiliateActivityCsv
   withMerchant, fetchRawClick } from './mt.mjs';
 import { Supa } from './supa.mjs';
 import { toAffiliateDaily } from './activity.mjs';
-import { updateSecret, looksUsable } from './ghsecret.mjs';
+import { saveCookie } from './ghsecret.mjs';
 
 // 画面と同じパーサを使い回す。ここを別に書くと、報酬額と報酬率の判別のような
 // 実データで詰めた処理が二重管理になる。
@@ -172,48 +172,9 @@ async function main() {
   // マネートラックは使うたびに remember_user_token を差し替えるので、
   // 保存しておいた値は1回使うと古くなる。ここで上書きしておけば次も通る。
   // 取り込みがすべて成功したときだけ行う（途中で落ちた回の中途半端な値を残さない）。
-  await saveCookie(cookieSafe);
+  await saveCookie(cookieSafe, log);
 
   log('\n完了: ' + summary.join(' / '));
-}
-
-const cookieMap = (s) => {
-  const m = new Map();
-  for (const part of String(s || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) m.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
-  }
-  return m;
-};
-
-async function saveCookie(snapshot) {
-  const token = process.env.GH_PAT;
-  if (!token) { log('（GH_PAT が無いので Cookie の保存は行いません）'); return; }
-
-  const orig = cookieMap(process.env.MT_COOKIE);
-  const next = cookieMap(snapshot);
-
-  // 復帰用のトークンだけは、消えていたら元の値を残す。
-  // これが無いとセッション切れから戻れず、数日で詰む。
-  if (!next.has('remember_user_token') && orig.has('remember_user_token')) {
-    next.set('remember_user_token', orig.get('remember_user_token'));
-    log('remember_user_token が消えていたので元の値を引き継ぎました');
-  }
-
-  const value = [...next].map(([k, v]) => `${k}=${v}`).join('; ');
-  // 値は出さない。名前だけ出して、次に壊れたとき何が欠けたか分かるようにする
-  log(`保存する Cookie: ${[...next.keys()].join(', ') || '(空)'}`);
-
-  if (value === process.env.MT_COOKIE) { log('Cookie に変化なし'); return; }
-  if (!looksUsable(value)) { log('⚠ Cookie にセッションが見当たらないため保存を見送りました'); return; }
-
-  try {
-    const code = await updateSecret('MT_COOKIE', value, token);
-    log(`Cookie を更新しました（${code === 201 ? '新規' : '上書き'}）`);
-  } catch (err) {
-    // ここで落としても取り込み自体は成功しているので、警告だけにする
-    console.error('⚠ Cookie を保存できませんでした: ' + err.message);
-  }
 }
 
 main().catch((e) => {

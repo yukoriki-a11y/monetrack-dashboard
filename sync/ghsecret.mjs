@@ -66,3 +66,45 @@ export function looksUsable(cookieHeader) {
     .map((p) => p.split('=')[0].trim()).filter(Boolean);
   return names.some((n) => /_session/i.test(n));
 }
+
+const cookieMap = (s) => {
+  const m = new Map();
+  for (const part of String(s || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) m.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  return m;
+};
+
+// いま手元にある Cookie を MT_COOKIE へ書き戻す。
+// 取り込み（sync.mjs）と、セッションを温めるだけの処理（keepalive.mjs）の
+// 両方から呼ぶので、ここに置いてある。
+export async function saveCookie(snapshot, log = console.log) {
+  const token = process.env.GH_PAT;
+  if (!token) { log('（GH_PAT が無いので Cookie の保存は行いません）'); return; }
+
+  const orig = cookieMap(process.env.MT_COOKIE);
+  const next = cookieMap(snapshot);
+
+  // 復帰用のトークンだけは、消えていたら元の値を残す。
+  // いまは発行されていないので通らないが、復活したときのために残してある。
+  if (!next.has('remember_user_token') && orig.has('remember_user_token')) {
+    next.set('remember_user_token', orig.get('remember_user_token'));
+    log('remember_user_token が消えていたので元の値を引き継ぎました');
+  }
+
+  const value = [...next].map(([k, v]) => `${k}=${v}`).join('; ');
+  // 値は出さない。名前だけ出して、次に壊れたとき何が欠けたか分かるようにする
+  log(`保存する Cookie: ${[...next.keys()].join(', ') || '(空)'}`);
+
+  if (value === process.env.MT_COOKIE) { log('Cookie に変化なし'); return; }
+  if (!looksUsable(value)) { log('⚠ Cookie にセッションが見当たらないため保存を見送りました'); return; }
+
+  try {
+    const code = await updateSecret('MT_COOKIE', value, token);
+    log(`Cookie を更新しました（${code === 201 ? '新規' : '上書き'}）`);
+  } catch (err) {
+    // ここで落としても取り込み自体は成功しているので、警告だけにする
+    console.error('⚠ Cookie を保存できませんでした: ' + err.message);
+  }
+}

@@ -6,7 +6,7 @@
 //  * クリックデータには一意キーが無いので、内容から fingerprint を作り、
 //    まったく同じ内容が複数行あるときは通番 (dup_seq) を振って区別する。
 
-import { toIsoJst, toDateOnly, toNumber, clean, sha256Hex, hash128 } from './util.js?v=202612011040';
+import { toIsoJst, toDateOnly, toNumber, clean, sha256Hex, hash128 } from './util.js?v=202612011051';
 
 // ---- 見出し名のゆらぎ吸収 --------------------------------------------
 
@@ -77,7 +77,33 @@ const TIER2_HEADER  = /^2ティア報酬(額)?$/;
 
 // ---- ファイル読み込み --------------------------------------------------
 
+// xlsx の読み書きライブラリは 300KB 超あり、全ページで読むといちばん重い。
+// 使うのは取り込み画面でファイルを落としたときだけなので、そのときに読む。
+//
+// Node から使うとき（sync/sync.mjs）は globalThis.XLSX が先に入れてあるので、
+// 最初の1行で戻る。document を触らないので Node でも通る。
+const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+let xlsxLoading = null;
+
+export function ensureXlsx() {
+  if (globalThis.XLSX) return Promise.resolve();
+  if (!xlsxLoading) {
+    xlsxLoading = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = XLSX_URL;
+      s.onload = () => resolve();
+      s.onerror = () => {
+        xlsxLoading = null;   // 次にもう一度試せるようにする
+        reject(new Error('xlsx の読み込みに失敗しました。通信を確認してください'));
+      };
+      document.head.append(s);
+    });
+  }
+  return xlsxLoading;
+}
+
 export async function readFile(file) {
+  await ensureXlsx();
   const buf = await file.arrayBuffer();
   const fileHash = await sha256Hex(new Uint8Array(buf));
   const wb = XLSX.read(buf, { type: 'array', cellDates: false, raw: true });

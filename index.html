@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>アフィリエイト分析ダッシュボード</title>
 <link rel="icon" href="assets/monetrack-logo.jpg">
-<link rel="stylesheet" href="css/app.css?v=202612011040">
+<link rel="stylesheet" href="css/app.css?v=202612011051">
 </head>
 <body>
 
@@ -539,8 +539,9 @@
   <div id="busy" class="busy" hidden><div class="spinner"></div></div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- xlsx（300KB超）はここでは読まない。取り込み画面でファイルを落とした
+     ときに js/parse.js の ensureXlsx() が読む。最初の表示をそのぶん速くする。 -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-<script type="module" src="js/app.js?v=202612011040"></script>
+<script type="module" src="js/app.js?v=202612011051"></script>
 </body>
 </html>

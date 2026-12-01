@@ -1,12 +1,12 @@
 // 画面全体の制御：認証ゲート → フィルタ → 各ビューの描画
 
-import { $, $$, el, num, yen, pct, compact, ymd, addDays, fmtDateTime, daysBetween, downloadCsv, debounce, statusBadge, nameNode, ENT_LABEL, hostLink } from './util.js?v=202612011040';
-import { hasConn, saveConn, clearConn, getConn, sb, signIn, signOut, currentUser, onAuthChange, api, updatePassword, sendPasswordReset } from './db.js?v=202612011040';
-import * as ch from './charts.js?v=202612011040';
-import { renderTable, resetSort } from './table.js?v=202612011040';
-import { initImporter, loadImportHistory } from './importer.js?v=202612011040';
-import { dayKind, holidayName } from './holiday.js?v=202612011040';
-import * as cfg from './settings.js?v=202612011040';
+import { $, $$, el, num, yen, pct, compact, ymd, addDays, fmtDateTime, daysBetween, downloadCsv, debounce, statusBadge, nameNode, ENT_LABEL, hostLink } from './util.js?v=202612011051';
+import { hasConn, saveConn, clearConn, getConn, sb, signIn, signOut, currentUser, onAuthChange, api, updatePassword, sendPasswordReset } from './db.js?v=202612011051';
+import * as ch from './charts.js?v=202612011051';
+import { renderTable, resetSort } from './table.js?v=202612011051';
+import { initImporter, loadImportHistory } from './importer.js?v=202612011051';
+import { dayKind, holidayName } from './holiday.js?v=202612011051';
+import * as cfg from './settings.js?v=202612011051';
 
 // 保存されている見た目の設定を、何より先に <html> へ当てる
 // （あとから当てると一瞬だけ既定の配色が見えてしまう）
@@ -1163,12 +1163,24 @@ const RANK_VIEWS = [
   { dim: 'advertiser', table: 't-rank-adv', wrap: 'rank-adv-wrap', note: 'rank-adv-note' },
 ];
 
+// 2つの表（アフィリエイター / 広告主）は別々の問い合わせになる。
+// 順番に待つと往復が2回ぶん重なるので、同時に投げて同時に待つ。
 async function renderDayRanks(f, days) {
   buildDayRankButtons();
   const metric = dayRankMetric();
+  await Promise.all(RANK_VIEWS.map((v) => renderDayRank(v, f, days, metric)));
+  matchSummaryColumns();
+  // 幅を変えたぶん、右端（最新日）に寄せ直す
   for (const v of RANK_VIEWS) {
-    const table = $(`#${v.table}`);
-    if (!table) continue;
+    const w = $(`#${v.wrap}`);
+    if (w) w.scrollLeft = w.scrollWidth;
+  }
+}
+
+async function renderDayRank(v, f, days, metric) {
+  const table = $(`#${v.table}`);
+  if (!table) return;
+  {
     try {
       const series = await api.rankDaily(f, v.dim, RANK_TOP, metric.key);
       const ranked = rankByDay(days, series, metric.key);
@@ -1183,12 +1195,6 @@ async function renderDayRanks(f, days) {
       table.replaceChildren(el('tbody', {}, el('tr', {},
         el('td', { class: 'empty', text: `読み込めませんでした: ${err.message}` }))));
     }
-  }
-  matchSummaryColumns();
-  // 幅を変えたぶん、右端（最新日）に寄せ直す
-  for (const v of RANK_VIEWS) {
-    const w = $(`#${v.wrap}`);
-    if (w) w.scrollLeft = w.scrollWidth;
   }
 }
 
@@ -2439,15 +2445,16 @@ function trendNode(t) {
 function rankDayWidget(rows, metric) {
   const buckets = [...new Set((rows || []).map((x) => String(x.bucket)))].sort();
 
-  // 日 → その日の順位（上位だけ）
+  // 日 → その日の順位（上位だけ）。
+  // 前日の数字は dash_rank_daily が prev として一緒に返してくれるので、
+  // 入賞していない日の行を取り寄せる必要はない（sql/018_rank_daily_slim.sql）。
   const byDay = new Map(buckets.map((b) => [b, []]));
-  // 相手 → 日 → 値（前日とくらべるのに使う）
-  const bySeries = new Map();
   for (const x of rows || []) {
-    const v = Number(x[metric.key] || 0);
-    byDay.get(String(x.bucket))?.push({ label: x.series, value: v });
-    if (!bySeries.has(x.series)) bySeries.set(x.series, new Map());
-    bySeries.get(x.series).set(String(x.bucket), v);
+    byDay.get(String(x.bucket))?.push({
+      label: x.series,
+      value: Number(x[metric.key] || 0),
+      prev: Number(x.prev || 0),
+    });
   }
   for (const list of byDay.values()) list.sort((a, b) => b.value - a.value);
 
@@ -2481,8 +2488,7 @@ function rankDayWidget(rows, metric) {
         continue;
       }
       // 前日の同じ相手とくらべる（順位ではなく、その相手の数字の動き）
-      const prev = prevDay ? bySeries.get(hit.label)?.get(prevDay) : null;
-      const t = prevDay ? trendOf(hit.value, prev ?? 0) : { key: 'none', mark: '', label: '', rate: null };
+      const t = prevDay ? trendOf(hit.value, hit.prev) : { key: 'none', mark: '', label: '', rate: null };
       bodyRows[i].append(el('td', { class: cls },
         el('span', { class: 'day-hit' },
           el('span', { class: 'nm trunc', title: hit.label }, nameNode(state.rank.dayDim, hit.label)),

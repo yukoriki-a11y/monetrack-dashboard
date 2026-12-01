@@ -78,9 +78,15 @@ create or replace function public.dash_timeseries(
 $$;
 
 -- ---------------------------------------------------------------------
--- 日別ランキング。018 との違いは ck の1行目（p_order の条件）だけ。
--- 引数も返す列も同じなので drop は要らない。
+-- 日別ランキング。018（行数を絞る・prev を返す）の内容もここに入れてある。
+-- **018 を流していなくても、これ1本で足りる。**
+--
+-- 017 からは返す列が1つ増える（prev）ので、先に古い定義を drop する。
+-- 引数は同じなので create or replace では差し替えられない
+-- （42P13: cannot change return type of existing function）。
 -- ---------------------------------------------------------------------
+
+drop function if exists public.dash_rank_daily(date, date, text[], text, integer, text, text[], text[]);
 
 create or replace function public.dash_rank_daily(
   p_from date,

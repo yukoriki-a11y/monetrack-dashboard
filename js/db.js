@@ -5,7 +5,7 @@
 // チーム全員に同じ設定を配りたい場合は js/config.js に直接書いてもよい。
 
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY } from './config.js?v=202612011051';
+import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY } from './config.js?v=202612011102';
 
 const LS_URL = 'afd.supabase.url';
 const LS_KEY = 'afd.supabase.key';
@@ -139,8 +139,11 @@ function base(f, scope = {}) {
 export const api = {
   filters:   ()                  => rpc('dash_filters', {}),
   kpi:       (f)                 => rpc('dash_kpi', base(f)),
-  timeseries:(f, grain = 'day', scope = {}) =>
-    rpc('dash_timeseries', { ...base(f, scope), p_grain: grain }),
+  // clicks を false にすると、クリックのテーブルを一切読まない。
+  // clicks は成果より桁違いに多いので、使わない画面では必ず外す。
+  // サマリーはクリックもCVRも出していないので false（sql/019_skip_clicks.sql）。
+  timeseries:(f, grain = 'day', scope = {}, clicks = true) =>
+    rpc('dash_timeseries', { ...base(f, scope), p_grain: grain, p_clicks: clicks }),
   affiliates:(f, limit = 300)    => rpc('dash_affiliates', { ...base(f), p_limit: limit }),
   // order は「何順で上位を取るか」（sales / conversions / reward / clicks）。
   // 画面に出す数字と揃えないと、上位の切り出しがずれる。

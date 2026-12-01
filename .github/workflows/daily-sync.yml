@@ -77,7 +77,17 @@ jobs:
           ARGS=""
           if [ -n "${{ inputs.from }}" ]; then ARGS="$ARGS --from ${{ inputs.from }}"; fi
           if [ -n "${{ inputs.to }}" ];   then ARGS="$ARGS --to ${{ inputs.to }}"; fi
-          if [ -n "${{ inputs.skip }}" ]; then ARGS="$ARGS --skip ${{ inputs.skip }}"; fi
+
+          # クリック（② 全体クリック / ③ 広告主別クリック）は既定で取らない。
+          # 2026-12-01 に「クリックは誰も見ていない」と確認した。
+          # 取るのをやめる理由:
+          #   ・clicks は成果より桁違いに多く、画面の集計を重くしていた
+          #   ・③ は広告主への成り代わりが要るので、監査ログに毎日5件残る
+          #   ・終了した広告主（ベストケンコー等）の分まで取りに行っていた
+          # また見たくなったら、手で動かすときに skip を空にすれば取れる。
+          SKIP="${{ inputs.skip }}"
+          if [ -z "$SKIP" ] && [ "${{ github.event_name }}" = "schedule" ]; then SKIP="activity,clicks"; fi
+          if [ -n "$SKIP" ]; then ARGS="$ARGS --skip $SKIP"; fi
 
           # 成果の承認・却下は発生から数週間あとに決まる。前日ぶんしか取らないと
           # 保留のまま固まってしまうので、週に1回さかのぼって取り直す。
